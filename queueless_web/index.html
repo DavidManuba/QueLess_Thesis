@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QueueLess · Staff &amp; Admin</title>
+  <meta name="theme-color" content="#0B5D5E" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍽️</text></svg>" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <a class="skip" href="#view">Skip to content</a>
+
+  <!-- ===================== Login ===================== -->
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card" novalidate>
+      <div class="brand-mark" aria-hidden="true">🍽️</div>
+      <h1 class="login-title" data-app-name>QueueLess</h1>
+      <p class="muted" data-cafe-name>Staff &amp; Admin</p>
+      <label class="field">
+        <span>Email</span>
+        <input id="login-email" type="email" autocomplete="username" required />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="login-password" type="password" autocomplete="current-password" required />
+      </label>
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <button class="btn btn-primary btn-block" type="submit" id="login-submit">Sign in</button>
+      <button class="btn btn-link" type="button" id="forgot">Forgot password?</button>
+      <p class="muted small">Staff and owner accounts are created by the admin.</p>
+    </form>
+  </main>
+
+  <!-- ===================== App ===================== -->
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="side-brand">
+        <span class="brand-mark sm" aria-hidden="true">🍽️</span>
+        <div>
+          <div class="side-app" data-app-name>QueueLess</div>
+          <div class="side-cafe muted" data-cafe-name></div>
+        </div>
+      </div>
+      <nav id="nav" aria-label="Main"></nav>
+      <div class="side-foot">
+        <div id="who" class="who"></div>
+        <button class="btn btn-ghost btn-sm" data-action="toggle-sound" id="sound-btn" aria-pressed="true">🔔 Sound on</button>
+        <button class="btn btn-ghost btn-sm" data-action="sign-out">Sign out</button>
+      </div>
+    </aside>
+    <main id="view" class="view" tabindex="-1"></main>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
