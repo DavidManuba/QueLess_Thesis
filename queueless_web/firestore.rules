@@ -1,0 +1,135 @@
+rules_version = '2';
+
+// QueueLess security rules: customer app + staff/admin website.
+// Roles live in users/{uid}.role: "customer", "guest", "staff", "admin".
+// Publish: Firebase console > Firestore > Rules > paste > Publish
+//          (or `firebase deploy --only firestore:rules`).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myProfilePath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function me() { return get(myProfilePath()).data; }
+    function isStaff() {
+      return signedIn() && exists(myProfilePath())
+        && me().get('role', '') in ['staff', 'admin']
+        && me().get('active', true) == true;
+    }
+    function isAdmin() { return isStaff() && me().role == 'admin'; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function ownsNewDoc() { return signedIn() && request.resource.data.userId == request.auth.uid; }
+    function ownsDoc() { return signedIn() && resource.data.userId == request.auth.uid; }
+    function changedOnly(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function changedAny(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasAny(keys); }
+
+    // ---------------- People ----------------
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isStaff();
+      // Customers and guests create their own profile and can never make themselves staff.
+      allow create: if (isOwner(uid) && request.resource.data.role in ['customer', 'guest']) || isAdmin();
+      allow update: if (isOwner(uid) && !changedAny(['role', 'active', 'pwdStatus', 'pwdExpiresAt']))
+                    || (isStaff() && changedOnly(['pwdStatus', 'pwdIdMasked', 'pwdIdNumber', 'pwdExpiresAt']))
+                    || isAdmin();
+      allow delete: if false;
+    }
+
+    match /accessibility_preferences/{uid} {
+      allow read, write: if isOwner(uid);
+      allow read: if isAdmin();
+    }
+
+    // Customers create their record as "pending"/"none". Only staff (or the bot) verify or decline.
+    // Only masked details are allowed here (J******* D****, 06-****-***-***4051).
+    match /pwd_verification/{uid} {
+      allow read: if isOwner(uid) || isStaff();
+      allow create: if isOwner(uid) && request.resource.data.status in ['pending', 'none']
+                    && !request.resource.data.keys().hasAny(['firstName', 'middleName', 'lastName', 'pwdIdNumber']);
+      allow update: if isStaff();
+    }
+
+    // The full PWD ID number, needed for the DOH lookup. The customer can only write it once
+    // at registration and can't read it back. Only staff/admin (and the bot) can read it.
+    match /pwd_id_private/{uid} {
+      allow create: if (isOwner(uid) && request.resource.data.keys().hasOnly(['pwdIdNumber', 'createdAt'])
+                        && request.resource.data.pwdIdNumber is string)
+                    || isStaff();
+      allow read, update: if isStaff();
+      allow delete: if isAdmin();
+    }
+
+    match /verification_log/{id} {
+      allow read, create: if isStaff();
+    }
+
+    // ---------------- Menu ----------------
+    // Everyone can read. Staff can only switch items available / sold out. Admin edits everything.
+    match /menu_items/{id} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isStaff() && changedOnly(['available', 'updatedAt']));
+    }
+
+    // ---------------- Orders ----------------
+    match /queue_counters/{id} {
+      allow read, write: if signedIn();
+    }
+
+    // Queue entries hold only ticket number, status and time (no names, PWD IDs or notes),
+    // so they can be shown publicly: the website's Live Queue board and "orders ahead of you" in the app.
+    match /priority_queue/{orderId} {
+      allow read: if true;
+      // Only staff-verified PWD accounts whose ID has not expired.
+      allow create: if ownsNewDoc() && request.resource.data.status == 'waiting'
+        && get(/databases/$(database)/documents/pwd_verification/$(request.auth.uid)).data.status == 'verified'
+        && (get(/databases/$(database)/documents/pwd_verification/$(request.auth.uid)).data.get('expiresAt', 0) == 0
+            || get(/databases/$(database)/documents/pwd_verification/$(request.auth.uid)).data.get('expiresAt', 0) > request.time.toMillis());
+      allow update: if isStaff();
+    }
+    match /normal_queue/{orderId} {
+      allow read: if true;
+      allow create: if ownsNewDoc() && request.resource.data.status == 'waiting'
+                    && request.resource.data.isPriority == false;
+      allow update: if isStaff();
+    }
+
+    // The customer's own copy (full details).
+    match /user_orders/{orderId} {
+      allow read: if ownsDoc() || isStaff();
+      allow create: if ownsNewDoc();
+      allow update: if (ownsDoc() && changedOnly(['status', 'updatedAt'])) || isStaff();
+    }
+
+    // The staff's copy (full details): what the website shows.
+    match /staff_order_history/{orderId} {
+      allow create: if ownsNewDoc();
+      allow read, update: if isStaff();
+    }
+
+    // Daily PWD discount: 1 meal + 1 drink per business day (resets 9:00 AM).
+    // Document ID = {uid}_{yyyyMMdd}. Customers can only mark a meal/drink as used, never clear it.
+    // Staff clear it (give it back) when an order is cancelled or no PWD ID was shown.
+    match /pwd_discount_usage/{id} {
+      allow read: if (signedIn() && id.matches(request.auth.uid + '_[0-9]{8}')) || isStaff();
+      allow create: if signedIn() && id.matches(request.auth.uid + '_[0-9]{8}')
+                    && request.resource.data.userId == request.auth.uid;
+      allow update: if isStaff()
+                    || (ownsDoc() && request.resource.data.userId == request.auth.uid
+                        && (resource.data.get('mealOrderId', null) == null
+                            || request.resource.data.get('mealOrderId', null) == resource.data.mealOrderId)
+                        && (resource.data.get('drinkOrderId', null) == null
+                            || request.resource.data.get('drinkOrderId', null) == resource.data.drinkOrderId));
+    }
+
+    // Status of the automatic DOH checker. Only the bot (Admin SDK, bypasses rules) writes it.
+    match /system_status/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // "Help" button in the app.
+    match /assistance_requests/{id} {
+      allow create: if ownsNewDoc() && request.resource.data.status == 'open';
+      allow read, update: if isStaff();
+    }
+  }
+}
